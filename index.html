@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pothole Watch – on-chain road reports</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('potholeTheme')||'dark'}catch(e){document.documentElement.dataset.theme='dark'}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --paper:#eceae4; --panel:#f8f7f3; --ink:#1d2b2f; --muted:#5d6b6e; --line:#cfccc2;
+    --accent:#0f5c6e; --accent-ink:#ffffff; --surface:#ffffff;
+    --s-reported:#d9822b; --s-verified:#c0392b; --s-repair:#2f6fba; --s-fixed:#2e8b57; --s-rejected:#8a8f93;
+  }
+  :root[data-theme="dark"]{color-scheme:dark;--paper:#10161a;--panel:#192126;--surface:#222c32;--ink:#e6ebed;--muted:#97a5aa;--line:#33424a;--accent:#e8b923;--accent-ink:#17120a}
+  :root[data-theme="dark"] #map:not(.sat) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9)}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+  h1,h2,h3{font-family:"Barlow Condensed",sans-serif;font-weight:700;letter-spacing:.01em;margin:0}
+  header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+         padding:14px 24px;background:var(--panel);border-bottom:3px solid var(--ink)}
+  header h1{font-size:30px}
+  .road{height:6px;background:repeating-linear-gradient(90deg,#e8b923 0 28px,transparent 28px 48px)}
+  .wallet{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .chip{padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:13px}
+  button,.btn{font:inherit;font-weight:600;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;
+              background:var(--accent);color:var(--accent-ink)}
+  button.ghost{background:transparent;color:var(--ink);border:1px solid var(--ink)}
+  button.small{padding:4px 10px;font-size:13px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #e8b923;outline-offset:2px}
+  main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:18px;padding:18px 24px;max-width:1400px;margin:auto}
+  @media(max-width:900px){main{grid-template-columns:1fr;padding:12px}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+  .card + .card{margin-top:18px}
+  #map{height:460px;border-radius:6px;border:1px solid var(--line)}
+  label{display:block;font-weight:600;margin:10px 0 4px}
+  input,select,textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--surface)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .hint{color:var(--muted);font-size:13px}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+  .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+  .filters{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px}
+  .filters button{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+  .filters button.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .item{border-top:1px solid var(--line);padding:12px 0}
+  .item:first-child{border-top:0}
+  .item h3{font-size:20px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .badge{font:600 12px "IBM Plex Sans";color:#fff;padding:2px 9px;border-radius:999px}
+  .meta{color:var(--muted);font-size:13px;word-break:break-all}
+  .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .sev{letter-spacing:2px;color:var(--s-verified)}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);translateX(-50%);background:var(--ink);color:var(--paper);;border-radius:8px;max-width:90vw;display:none;z-index:9999}
+  #toast.err{background:#9b2c20}
+  .empty{color:var(--muted);padding:16px 0}
+  .stats{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+  .stats div{min-width:70px}
+  .stats b{font:700 26px "Barlow Condensed",sans-serif;display:block;line-height:1}
+  .stepper{display:flex;gap:4px;margin:8px 0 4px}
+  .stepper i{flex:1;height:6px;border-radius:3px;background:var(--line)}
+  .stepper i.done{background:var(--accent)}
+  .stepper i.cur{background:var(--s-reported)}
+  .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}
+  .bar b{display:block;height:100%;background:var(--s-fixed);transition:width .6s}
+  .item{padding-left:8px;border-radius:6px;cursor:pointer;transition:background .2s,box-shadow .2s}
+  .item:hover{background:var(--surface);box-shadow:inset 4px 0 0 #e8b923}
+  .item.fresh{animation:fresh 1.8s}
+  @keyframes fresh{from{background:#fff0b8}to{background:transparent}}
+  .potholes{display:flex;gap:6px}
+  .potholes button{background:var(--surface);border:2px solid var(--line);color:var(--ink);padding:4px 12px;transition:transform .15s,background .15s}
+  .potholes button.on{border-color:var(--ink);background:#e8b923;transform:scale(1.08)}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .tools input,.tools select{width:auto;flex:1;min-width:130px}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:8px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  #preview{max-width:100%;max-height:150px;border-radius:6px;margin-top:6px;display:none}
+  .pulse{animation:pl 1.2s ease-out 3}
+  @keyframes pl{0%{stroke-width:2;stroke-opacity:1}100%{stroke-width:26;stroke-opacity:0}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pothole Watch</h1>
+  <div class="wallet">
+    <button class="ghost small" id="themeBtn" aria-label="Switch between light and dark theme">Light mode</button>
+    <span class="chip" id="netChip">Not connected</span>
+    <span class="chip" id="repChip" hidden></span>
+    <span class="chip" id="roleChip" hidden></span>
+    <button id="connectBtn">Connect MetaMask</button>
+  </div>
+</header>
+<div class="road"></div>
+
+<main>
+  <section>
+    <div class="card">
+      <div class="stats" id="stats"></div>
+      <div id="map"></div>
+      <div class="actions"><button class="ghost small" id="satBtn">Satellite view</button><button class="ghost small" id="fitBtn">Fit all reports</button></div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--s-reported)"></i>Reported</span>
+        <span><i class="dot" style="background:var(--s-verified)"></i>Verified</span>
+        <span><i class="dot" style="background:var(--s-repair)"></i>In repair</span>
+        <span><i class="dot" style="background:var(--s-fixed)"></i>Fixed</span>
+        <span><i class="dot" style="background:var(--s-rejected)"></i>Rejected</span>
+      </div>
+      <p class="hint">Click the map to drop a pin and drag it to fine-tune. Click a marker to jump to its report, or hover a report to highlight its marker.</p>
+    </div>
+
+    <div class="card">
+      <h2>Reports</h2>
+      <div class="tools">
+        <input id="q" type="search" placeholder="Search description, #id or status" aria-label="Search reports">
+        <select id="sortBy" aria-label="Sort reports">
+          <option value="new">Newest first</option><option value="old">Oldest first</option>
+          <option value="sev">Most severe</option><option value="votes">Most confirmed</option>
+        </select>
+      </div>
+      <div class="filters" id="filters"></div>
+      <div id="list"><p class="empty">Connect your wallet and enter the contract address to load reports.</p></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>Contract</h2>
+      <label for="addr">Contract address</label>
+      <input id="addr" placeholder="0x… (copy from Remix after deploying)" spellcheck="false">
+      <div class="actions"><button id="loadBtn">Load contract</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Report a pothole</h2>
+      <div class="row">
+        <div><label for="lat">Latitude</label><input id="lat" type="number" step="0.000001" placeholder="12.2958"></div>
+        <div><label for="lng">Longitude</label><input id="lng" type="number" step="0.000001" placeholder="76.6394"></div>
+      </div>
+      <div class="actions"><button class="ghost small" id="gpsBtn">Use my location</button></div>
+
+      <label for="sev">Severity: <span id="sevOut">3</span></label>
+      <div class="potholes" id="sevPick" role="radiogroup" aria-label="Severity"></div>
+      <input id="sev" type="hidden" value="3">
+
+      <label for="desc">Description</label>
+      <textarea id="desc" rows="3" maxlength="280" placeholder="Deep hole in the left lane near the bus stop"></textarea>
+
+      <label for="photo">Photo (optional)</label>
+      <input id="photo" type="file" accept="image/*">
+      <p class="hint" id="hashOut">Only the photo’s SHA-256 fingerprint is stored on-chain.</p>
+      <img id="preview" alt="Selected photo preview">
+
+      <div class="actions"><button id="submitBtn">Submit report</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Detect with phone sensors</h2>
+      <p class="hint">On a phone, drive over a bump: a sudden jolt fills in your GPS position so you can report it quickly. Works best over HTTPS.</p>
+      <label for="thr">Jolt sensitivity: <span id="thrOut">8</span> m/s²</label>
+      <input id="thr" type="range" min="4" max="20" value="8">
+      <div class="actions"><button class="ghost" id="sensorBtn">Start sensor detection</button></div>
+    </div>
+
+    <div class="card" id="adminCard" hidden>
+      <h2>Admin</h2>
+      <label for="authAddr">Grant or remove authority</label>
+      <input id="authAddr" placeholder="0x… wallet address" spellcheck="false">
+      <div class="actions">
+        <button class="small" id="grantBtn">Grant</button>
+        <button class="small ghost" id="revokeBtn">Revoke</button>
+      </div>
+    </div>
+  </aside>
+</main>
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+/* ------------------------------------------------------------------ ABI */
+const REPORT = "tuple(uint256 id,address reporter,int32 lat,int32 lng,uint8 severity,string description,bytes32 photoHash,uint64 reportedAt,uint64 updatedAt,uint8 status,uint16 confirmations,uint16 disputes)";
+const ABI = [
+  "function reportPothole(int32 lat,int32 lng,uint8 severity,string description,bytes32 photoHash) returns (uint256)",
+  "function vote(uint256 id,bool confirmed)",
+  "function startRepair(uint256 id)",
+  "function markFixed(uint256 id)",
+  "function rejectReport(uint256 id)",
+  "function setAuthority(address account,bool allowed)",
+  "function owner() view returns (address)",
+  "function isAuthority(address) view returns (bool)",
+  "function reputation(address) view returns (uint256)",
+  "function hasVoted(uint256,address) view returns (bool)",
+  "function voteThreshold() view returns (uint16)",
+  "function reportCount() view returns (uint256)",
+  `function getReports(uint256 offset,uint256 limit) view returns (${REPORT}[])`
+];
+
+const STATUS = ["Reported","Verified","In repair","Fixed","Rejected"];
+const COLORS = ["#d9822b","#c0392b","#2f6fba","#2e8b57","#8a8f93"];
+
+/* ----------------------------------------------------------------- State */
+let provider, signer, contract, account, isOwner = false, isAuth = false;
+let reports = [], voted = {}, filter = -1;
+let query = "", sortBy = "new", threshold = 3, seen = null;
+let picked = null, markers = {};
+
+const $ = id => document.getElementById(id);
+
+/* ------------------------------------------------------------------ Util */
+function toast(msg, err, spin){
+  const t = $("toast"); t.innerHTML = (spin ? '<i class="spin"></i>' : "") + esc(msg); t.className = err ? "err" : ""; t.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(()=> t.style.display="none", spin ? 180000 : 4500);
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function short(a){ return a.slice(0,6)+"…"+a.slice(-4); }
+function errMsg(e){ return e.reason || e.shortMessage || (e.info && e.info.error && e.info.error.message) || e.message || "Transaction failed"; }
+async function run(label, fn){
+  try{
+    document.querySelectorAll("button").forEach(b=>b.disabled=true);
+    toast(label + " – confirm in MetaMask…", false, true);
+    const tx = await fn();
+    toast("Waiting for the block to be mined…", false, true);
+    await tx.wait();
+    toast(label + " done");
+    await refresh();
+  }catch(e){ toast(errMsg(e), true); }
+  finally{ document.querySelectorAll("button").forEach(b=>b.disabled=false); }
+}
+
+/* ------------------------------------------------------------------- Map */
+const map = L.map("map").setView([12.2958, 76.6394], 13);
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(map);
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles © Esri"});
+let satOn = false;
+function applyTheme(t){
+  document.documentElement.dataset.theme = t;
+  try{ localStorage.setItem("potholeTheme", t); }catch(e){}
+  $("themeBtn").textContent = t === "dark" ? "Light mode" : "Dark mode";
+}
+$("themeBtn").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+applyTheme(document.documentElement.dataset.theme);
+$("satBtn").onclick = () => {
+  satOn = !satOn;
+  if(satOn){ map.removeLayer(osm); sat.addTo(map); } else { map.removeLayer(sat); osm.addTo(map); }
+  $("satBtn").textContent = satOn ? "Street view" : "Satellite view";
+  $("map").classList.toggle("sat", satOn);
+};
+$("fitBtn").onclick = () => {
+  const pts = reports.filter(r => r.status < 3).map(r => [r.lat/1e6, r.lng/1e6]);
+  if(pts.length) map.fitBounds(pts,{padding:[40,40],maxZoom:17}); else toast("No open reports to fit yet");
+};
+function pulse(id){
+  const m = markers[id]; if(!m || !m._path) return;
+  m._path.classList.remove("pulse"); void m._path.getBoundingClientRect(); m._path.classList.add("pulse");
+}
+const pickMarker = L.marker([0,0],{opacity:0,draggable:true,title:"Drag to adjust"});
+pickMarker.addTo(map);
+pickMarker.on("dragend",()=>{ const p = pickMarker.getLatLng(); setPoint(p.lat, p.lng, false); });
+
+function setPoint(lat, lng, pan){
+  picked = {lat, lng};
+  $("lat").value = lat.toFixed(6); $("lng").value = lng.toFixed(6);
+  pickMarker.setLatLng([lat,lng]).setOpacity(1);
+  if(pan) map.setView([lat,lng], Math.max(map.getZoom(),16));
+}
+map.on("click", e => setPoint(e.latlng.lat, e.latlng.lng, false));
+["lat","lng"].forEach(id => $(id).addEventListener("change", () => {
+  const la = parseFloat($("lat").value), ln = parseFloat($("lng").value);
+  if(!isNaN(la) && !isNaN(ln)) setPoint(la, ln, true);
+}));
+
+$("gpsBtn").onclick = () => {
+  if(!navigator.geolocation) return toast("Geolocation is not supported in this browser", true);
+  navigator.geolocation.getCurrentPosition(
+    p => setPoint(p.coords.latitude, p.coords.longitude, true),
+    () => toast("Could not read your location. Allow location access and try again.", true),
+    {enableHighAccuracy:true, timeout:10000});
+};
+
+function drawMarkers(){
+  Object.values(markers).forEach(m => map.removeLayer(m)); markers = {};
+  reports.forEach(r => {
+    if(filter !== -1 && r.status !== filter) return;
+    const m = L.circleMarker([r.lat/1e6, r.lng/1e6],{radius:6+r.severity*1.6,color:"#1d2b2f",weight:1.5,
+      fillColor:COLORS[r.status],fillOpacity:.9}).addTo(map);
+    m.bindPopup(`<b>#${r.id} ${STATUS[r.status]}</b><br>Severity ${r.severity}/5<br>${esc(r.description||"No description")}`);
+    m.on("click", () => { const el = $("item-"+r.id); if(el){ el.scrollIntoView({behavior:"smooth",block:"center"}); el.classList.remove("fresh"); void el.offsetWidth; el.classList.add("fresh"); } });
+    markers[r.id] = m;
+  });
+}
+
+/* --------------------------------------------------------------- Connect */
+$("connectBtn").onclick = async () => {
+  if(!window.ethereum) return toast("MetaMask not found. Install the MetaMask extension first.", true);
+  try{
+    provider = new ethers.BrowserProvider(window.ethereum);
+    await provider.send("eth_requestAccounts", []);
+    signer = await provider.getSigner();
+    account = await signer.getAddress();
+    const net = await provider.getNetwork();
+    $("netChip").textContent = `${short(account)} · chain ${net.chainId}`;
+    $("connectBtn").textContent = "Connected";
+    const saved = localStorage.getItem("potholeContract");
+    if(saved && !$("addr").value) $("addr").value = saved;
+    if($("addr").value) await loadContract();
+  }catch(e){ toast(errMsg(e), true); }
+};
+if(window.ethereum){
+  window.ethereum.on?.("accountsChanged", () => location.reload());
+  window.ethereum.on?.("chainChanged", () => location.reload());
+}
+
+$("loadBtn").onclick = loadContract;
+async function loadContract(){
+  try{
+    if(!signer) return toast("Connect MetaMask first", true);
+    const a = $("addr").value.trim();
+    if(!ethers.isAddress(a)) return toast("Enter a valid contract address", true);
+    if((await provider.getCode(a)) === "0x") return toast("No contract at that address on this network. Check the network in MetaMask.", true);
+    contract = new ethers.Contract(a, ABI, signer);
+    localStorage.setItem("potholeContract", a);
+    contract.on("StatusChanged", () => refresh());
+    contract.on("PotholeReported", () => refresh());
+    await refresh();
+    toast("Contract loaded");
+  }catch(e){ toast(errMsg(e), true); }
+}
+
+/* --------------------------------------------------------------- Refresh */
+async function refresh(){
+  if(!contract) return;
+  const [owner, auth, rep, list] = await Promise.all([
+    contract.owner(), contract.isAuthority(account), contract.reputation(account), contract.getReports(0, 500)
+  ]);
+  isOwner = owner.toLowerCase() === account.toLowerCase(); isAuth = auth;
+  threshold = Number(await contract.voteThreshold());
+  reports = list.map(r => ({
+    id:Number(r.id), reporter:r.reporter, lat:Number(r.lat), lng:Number(r.lng), severity:Number(r.severity),
+    description:r.description, photoHash:r.photoHash, reportedAt:Number(r.reportedAt), updatedAt:Number(r.updatedAt),
+    status:Number(r.status), confirmations:Number(r.confirmations), disputes:Number(r.disputes)
+  }));
+  voted = {};
+  await Promise.all(reports.map(async r => { voted[r.id] = await contract.hasVoted(r.id, account); }));
+
+  $("repChip").hidden = false; $("repChip").textContent = `Reputation ${rep}`;
+  $("roleChip").hidden = false; $("roleChip").textContent = isOwner ? "Owner + authority" : isAuth ? "Road authority" : "Citizen";
+  $("adminCard").hidden = !isOwner;
+  render();
+  if(seen) reports.forEach(r => { if(!seen.has(r.id)){ const el = $("item-"+r.id); if(el) el.classList.add("fresh"); pulse(r.id); } });
+  else if(reports.length) $("fitBtn").click();
+  seen = new Set(reports.map(r => r.id));
+}
+
+/* ---------------------------------------------------------------- Render */
+function render(){
+  const counts = [0,0,0,0,0]; reports.forEach(r => counts[r.status]++);
+  $("stats").innerHTML = `<div><b>${reports.length}</b>total</div>` +
+    STATUS.map((s,i)=>`<div><b style="color:${COLORS[i]}">${counts[i]}</b>${s}</div>`).join("");
+
+  $("filters").innerHTML = ["All",...STATUS].map((s,i)=>
+    `<button data-f="${i-1}" class="${filter===i-1?"on":""}">${s}</button>`).join("");
+  $("filters").querySelectorAll("button").forEach(b => b.onclick = () => { filter = Number(b.dataset.f); render(); });
+
+  const sorters = {new:(a,b)=>b.id-a.id, old:(a,b)=>a.id-b.id, sev:(a,b)=>b.severity-a.severity, votes:(a,b)=>b.confirmations-a.confirmations};
+  const shown = reports.filter(r => (filter === -1 || r.status === filter) &&
+    (`#${r.id} ${r.description} ${STATUS[r.status]}`).toLowerCase().includes(query)).sort(sorters[sortBy]);
+  if(!shown.length){ $("list").innerHTML = `<p class="empty">No reports here yet. Click the map and submit the first one.</p>`; drawMarkers(); return; }
+
+  $("list").innerHTML = shown.map(r => {
+    const open = r.status === 0 || r.status === 1;
+    const mine = r.reporter.toLowerCase() === account.toLowerCase();
+    const canVote = open && !mine && !voted[r.id];
+    const stp = r.status === 4 ? "" : `<div class="stepper" title="Reported, Verified, In repair, Fixed">${[0,1,2,3].map(i=>`<i class="${i<r.status?"done":i===r.status?"cur":""}"></i>`).join("")}</div>`;
+    const bar = r.status === 0 ? `<div class="bar"><b style="width:${Math.min(100,r.confirmations/threshold*100)}%"></b></div><div class="hint">${r.confirmations} of ${threshold} confirmations needed to verify</div>` : "";
+    let acts = "";
+    if(canVote) acts += `<button class="small" data-a="yes" data-id="${r.id}">Confirm it’s real</button>
+                         <button class="small ghost" data-a="no" data-id="${r.id}">Dispute</button>`;
+    else if(open && mine) acts += `<span class="hint">You reported this one.</span>`;
+    else if(open && voted[r.id]) acts += `<span class="hint">You already voted.</span>`;
+    if(isAuth){
+      if(r.status === 1) acts += `<button class="small" data-a="repair" data-id="${r.id}">Start repair</button>`;
+      if(r.status === 1 || r.status === 2) acts += `<button class="small" data-a="fixed" data-id="${r.id}">Mark fixed</button>`;
+      if(open) acts += `<button class="small ghost" data-a="reject" data-id="${r.id}">Reject</button>`;
+    }
+    return `<div class="item" id="item-${r.id}">
+      <h3><span>#${r.id} · <span class="sev" title="Severity ${r.severity}/5">${"●".repeat(r.severity)}${"○".repeat(5-r.severity)}</span></span>
+          <span class="badge" style="background:${COLORS[r.status]}">${STATUS[r.status]}</span></h3>
+      <div>${esc(r.description || "No description")}</div>${stp}${bar}
+      <div class="meta">${(r.lat/1e6).toFixed(6)}, ${(r.lng/1e6).toFixed(6)} · ${r.confirmations} confirm / ${r.disputes} dispute ·
+        ${new Date(r.reportedAt*1000).toLocaleString()} · by ${short(r.reporter)}</div>
+      ${/^0x0+$/.test(r.photoHash) ? "" : `<div class="meta">Photo hash ${esc(r.photoHash)}</div>`}
+      <div class="actions"><button class="ghost small" data-a="show" data-id="${r.id}">Show on map</button>${acts}</div>
+    </div>`;
+  }).join("");
+
+  $("list").querySelectorAll("button[data-a]").forEach(b => b.onclick = () => act(b.dataset.a, Number(b.dataset.id)));
+  $("list").querySelectorAll(".item").forEach(el => {
+    const id = Number(el.id.slice(5));
+    el.onmouseenter = () => { const m = markers[id]; if(m){ m.setStyle({color:"#e8b923",weight:4}); m.bringToFront(); } };
+    el.onmouseleave = () => { const m = markers[id]; if(m) m.setStyle({color:"#1d2b2f",weight:1.5}); };
+    el.onclick = e => { if(!e.target.closest("button")) act("show", id); };
+  });
+  drawMarkers();
+}
+
+function act(a, id){
+  const r = reports.find(x => x.id === id);
+  if(a === "show"){ map.flyTo([r.lat/1e6, r.lng/1e6], 18, {duration:.8}); markers[id]?.openPopup(); pulse(id); return; }
+  if(a === "yes")    return run("Confirm", () => contract.vote(id, true));
+  if(a === "no")     return run("Dispute", () => contract.vote(id, false));
+  if(a === "repair") return run("Start repair", () => contract.startRepair(id));
+  if(a === "fixed")  return run("Mark fixed", () => contract.markFixed(id));
+  if(a === "reject") return run("Reject", () => contract.rejectReport(id));
+}
+
+/* --------------------------------------------------------- Report a hole */
+const SEV = ["Minor","Noticeable","Bad","Severe","Dangerous"];
+$("sevPick").innerHTML = [1,2,3,4,5].map(n => `<button type="button" role="radio" data-s="${n}" class="${n===3?"on":""}" aria-label="Severity ${n}: ${SEV[n-1]}" title="${SEV[n-1]}">${n}</button>`).join("");
+$("sevOut").textContent = "3 (Bad)";
+$("sevPick").querySelectorAll("button").forEach(b => b.onclick = () => {
+  $("sev").value = b.dataset.s; $("sevOut").textContent = `${b.dataset.s} (${SEV[b.dataset.s-1]})`;
+  $("sevPick").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+});
+$("q").oninput = () => { query = $("q").value.trim().toLowerCase(); render(); };
+$("sortBy").onchange = () => { sortBy = $("sortBy").value; render(); };
+let photoHash = ethers.ZeroHash;
+$("photo").onchange = async e => {
+  const f = e.target.files[0];
+  if(!f){ $("preview").style.display = "none"; photoHash = ethers.ZeroHash; $("hashOut").textContent = "Only the photo’s SHA-256 fingerprint is stored on-chain."; return; }
+  $("preview").src = URL.createObjectURL(f); $("preview").style.display = "block";
+  const buf = await f.arrayBuffer();
+  const h = await crypto.subtle.digest("SHA-256", buf);
+  photoHash = "0x" + [...new Uint8Array(h)].map(b => b.toString(16).padStart(2,"0")).join("");
+  $("hashOut").textContent = "Fingerprint: " + photoHash;
+};
+
+$("submitBtn").onclick = () => {
+  if(!contract) return toast("Connect MetaMask and load the contract first", true);
+  const la = parseFloat($("lat").value), ln = parseFloat($("lng").value);
+  if(isNaN(la) || isNaN(ln)) return toast("Pick a location on the map or enter coordinates", true);
+  const lat = Math.round(la*1e6), lng = Math.round(ln*1e6);
+  run("Report", async () => {
+    const tx = await contract.reportPothole(lat, lng, Number($("sev").value), $("desc").value.trim(), photoHash);
+    $("desc").value = ""; $("photo").value = ""; $("preview").style.display = "none"; photoHash = ethers.ZeroHash;
+    return tx;
+  });
+};
+
+/* ----------------------------------------------------------------- Admin */
+$("grantBtn").onclick  = () => setAuth(true);
+$("revokeBtn").onclick = () => setAuth(false);
+function setAuth(v){
+  const a = $("authAddr").value.trim();
+  if(!ethers.isAddress(a)) return toast("Enter a valid wallet address", true);
+  run(v ? "Grant authority" : "Revoke authority", () => contract.setAuthority(a, v));
+}
+
+/* --------------------------------------------------------- Sensor detect */
+let sensorOn = false, lastHit = 0;
+$("thr").oninput = () => $("thrOut").textContent = $("thr").value;
+function onMotion(e){
+  const a = e.accelerationIncludingGravity; if(!a) return;
+  const mag = Math.sqrt((a.x||0)**2 + (a.y||0)**2 + (a.z||0)**2);
+  if(Math.abs(mag - 9.81) > Number($("thr").value) && Date.now() - lastHit > 5000){
+    lastHit = Date.now();
+    navigator.geolocation.getCurrentPosition(p => {
+      setPoint(p.coords.latitude, p.coords.longitude, true);
+      toast("Possible pothole detected. Check the location, then submit the report.");
+    }, () => toast("Jolt detected but GPS is unavailable", true), {enableHighAccuracy:true, timeout:8000});
+  }
+}
+$("sensorBtn").onclick = async () => {
+  if(sensorOn){
+    window.removeEventListener("devicemotion", onMotion); sensorOn = false;
+    $("sensorBtn").textContent = "Start sensor detection"; return;
+  }
+  if(typeof DeviceMotionEvent === "undefined") return toast("No motion sensor on this device", true);
+  if(typeof DeviceMotionEvent.requestPermission === "function"){   // iOS
+    const p = await DeviceMotionEvent.requestPermission();
+    if(p !== "granted") return toast("Motion permission denied", true);
+  }
+  window.addEventListener("devicemotion", onMotion); sensorOn = true;
+  $("sensorBtn").textContent = "Stop sensor detection";
+  toast("Sensor detection is on");
+};
+</script>
+</body>
+</html>
